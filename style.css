@@ -1,0 +1,21 @@
+body {
+    margin: 0;
+    overflow: hidden;
+    background: #1b1b2b;
+    color: white;
+    font-size: 22px;
+    font-family: sans-serif;
+}
+
+#ui {
+    position: absolute;
+    width: 100%;
+    top: 10px;
+    display: flex;
+    justify-content: space-around;
+    z-index: 10;
+}
+
+canvas {
+    display: block;
+}
