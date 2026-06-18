@@ -1,24 +1,387 @@
 <!DOCTYPE html>
 <html lang="zh">
-
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1.0">
-    <title>尤可莹直播大作战</title>
-    <link rel="stylesheet" href="style.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>🐱 手速直播 · 手机版</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100dvh;
+            font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+            touch-action: none;
+            overflow: hidden;
+        }
+        .game-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 480px;
+            aspect-ratio: 9 / 16;
+            background: #16213e;
+            border-radius: 28px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+            overflow: hidden;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background: #0f3460;
+            touch-action: none;
+            cursor: grab;
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 12px 18px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            pointer-events: none;
+            z-index: 10;
+            font-weight: 700;
+            color: white;
+            text-shadow: 0 2px 8px rgba(0,0,0,0.7);
+            font-size: 1.3rem;
+            letter-spacing: 0.5px;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.4) 0%, transparent 100%);
+        }
+        .ui-overlay span {
+            background: rgba(0, 0, 0, 0.35);
+            backdrop-filter: blur(4px);
+            padding: 6px 16px;
+            border-radius: 40px;
+            border: 1px solid rgba(255,255,255,0.15);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            pointer-events: none;
+        }
+        .score-box { color: #feda7a; }
+        .time-box { color: #a8d8ea; }
+        .footer-hint {
+            position: absolute;
+            bottom: 12px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            color: rgba(255,255,255,0.2);
+            font-size: 0.7rem;
+            pointer-events: none;
+            letter-spacing: 1px;
+        }
+        @media (max-width: 480px) {
+            .ui-overlay { font-size: 1rem; padding: 8px 12px; }
+            .ui-overlay span { padding: 4px 12px; }
+        }
+    </style>
 </head>
-
 <body>
-
-    <div id="ui">
-        <div>分数：<span id="score">0</span></div>
-        <div>时间：<span id="time">60</span>s</div>
-    </div>
-
+<div class="game-wrapper">
     <canvas id="game"></canvas>
+    <div class="ui-overlay">
+        <span class="score-box">🍬 <span id="score">0</span></span>
+        <span class="time-box">⏳ <span id="time">60</span>s</span>
+    </div>
+    <div class="footer-hint">👆 手指滑动 · 角色跟随</div>
+</div>
+<script>
+    (function() {
+        // ----- 获取元素 & 适配尺寸 -----
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
 
-    <script src="game.js"></script>
+        // 获取实际显示尺寸 (CSS像素)
+        const rect = canvas.getBoundingClientRect();
+        const displayWidth = rect.width;
+        const displayHeight = rect.height;
 
+        // 设置canvas内部尺寸 = 显示尺寸 (1:1 像素映射, 高清屏也不模糊)
+        canvas.width = displayWidth * window.devicePixelRatio;
+        canvas.height = displayHeight * window.devicePixelRatio;
+        ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+
+        // 之后所有逻辑都用 "显示像素" 单位 (CSS像素)
+        const W = displayWidth;
+        const H = displayHeight;
+
+        // DOM 元素
+        const scoreSpan = document.getElementById('score');
+        const timeSpan = document.getElementById('time');
+
+        // ----- 游戏变量 -----
+        let score = 0;
+        let timeLeft = 60;
+
+        // ----- 加载图片 (使用原有素材) -----
+        const playerImg = new Image();
+        playerImg.src = "img/yukeying.png";
+
+        const macaronImg = new Image();
+        macaronImg.src = "img/macaron.png";
+
+        const crownImg = new Image();
+        crownImg.src = "img/crown.png";
+
+        const danmuImg = new Image();
+        danmuImg.src = "img/danmu.png";
+
+        const tntImg = new Image();
+        tntImg.src = "img/tnt.png";
+
+        // ----- 主角 (尺寸适配手机) -----
+        // 根据画面宽度动态调整大小 (约 1/8 宽度, 最小40px)
+        const playerSize = Math.max(40, Math.min(70, W * 0.12));
+        const player = {
+            x: W / 2 - playerSize / 2,
+            y: H - playerSize * 1.8,
+            width: playerSize,
+            height: playerSize,
+            speed: 0 // 不再使用键盘速度, 由触摸直接控制位置
+        };
+
+        // ----- 掉落物尺寸 (适配手机) -----
+        const itemSize = Math.max(28, Math.min(50, W * 0.085));
+
+        // ----- 掉落物数组 -----
+        let items = [];
+
+        // ----- 生成掉落物 (使用适配后的大小) -----
+        function spawnItem() {
+            const r = Math.random();
+            const item = {
+                x: Math.random() * (W - itemSize),
+                y: -itemSize,
+                width: itemSize,
+                height: itemSize,
+                speed: 2.5 + Math.random() * 3.2, // 速度略微调整
+                type: '',
+                score: 0,
+                img: null
+            };
+
+            if (r < 0.4) {
+                item.type = "macaron";
+                item.score = 1;
+                item.img = macaronImg;
+            } else if (r < 0.7) {
+                item.type = "crown";
+                item.score = 5;
+                item.img = crownImg;
+            } else if (r < 0.9) {
+                item.type = "danmu";
+                item.score = -5;
+                item.img = danmuImg;
+            } else {
+                item.type = "tnt";
+                item.score = -10;
+                item.img = tntImg;
+            }
+
+            items.push(item);
+        }
+
+        // ----- 碰撞检测 (矩形) -----
+        function collide(a, b) {
+            return a.x < b.x + b.width &&
+                a.x + a.width > b.x &&
+                a.y < b.y + b.height &&
+                a.y + a.height > b.y;
+        }
+
+        // ----- 触摸 / 鼠标 跟随 (核心改动) -----
+        let isPointerDown = false;
+        let pointerX = player.x + player.width / 2; // 默认中心
+
+        // 更新角色位置到手指位置 (限制边界)
+        function movePlayerToPointer(clientX) {
+            // 获取canvas相对坐标
+            const rect = canvas.getBoundingClientRect();
+            // 计算相对于canvas显示区域的坐标 (CSS像素)
+            let canvasX = (clientX - rect.left) * (W / rect.width); 
+            // 限制边界 (角色中心对齐)
+            let half = player.width / 2;
+            let newX = canvasX - half;
+            if (newX < 0) newX = 0;
+            if (newX > W - player.width) newX = W - player.width;
+            player.x = newX;
+            // 同步指针X (用于平滑)
+            pointerX = player.x + half;
+        }
+
+        // 触摸事件
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            if (touch) {
+                isPointerDown = true;
+                movePlayerToPointer(touch.clientX);
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            if (touch && isPointerDown) {
+                movePlayerToPointer(touch.clientX);
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            isPointerDown = false;
+        }, { passive: false });
+
+        canvas.addEventListener('touchcancel', (e) => {
+            e.preventDefault();
+            isPointerDown = false;
+        }, { passive: false });
+
+        // 鼠标事件 (PC调试 / 鼠标跟随)
+        canvas.addEventListener('mousedown', (e) => {
+            isPointerDown = true;
+            movePlayerToPointer(e.clientX);
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (isPointerDown) {
+                movePlayerToPointer(e.clientX);
+            }
+        });
+
+        canvas.addEventListener('mouseup', () => {
+            isPointerDown = false;
+        });
+
+        canvas.addEventListener('mouseleave', () => {
+            // 鼠标离开画布视为松开 (避免卡住)
+            isPointerDown = false;
+        });
+
+        // 额外: 若用户用键盘 (保留但不再依赖, 只做兼容)
+        // 但为了防干扰, 移除键盘移动逻辑 (只用触摸)
+        // 但保留键盘事件空函数避免报错 (但完全不用)
+        document.addEventListener('keydown', (e) => {
+            // 完全忽略键盘, 防止误操作
+        });
+        document.addEventListener('keyup', (e) => {
+            // 完全忽略
+        });
+
+        // ----- 更新逻辑 (只负责物理 & 碰撞, 移动由触摸驱动) -----
+        function update() {
+            // 边界保护 (触摸已经限制, 但万一有键盘残留)
+            if (player.x < 0) player.x = 0;
+            if (player.x > W - player.width) player.x = W - player.width;
+
+            // 更新掉落物
+            for (let i = items.length - 1; i >= 0; i--) {
+                const it = items[i];
+                it.y += it.speed;
+
+                if (collide(player, it)) {
+                    score += it.score;
+                    scoreSpan.innerText = score;
+                    items.splice(i, 1);
+                } else if (it.y > H) {
+                    items.splice(i, 1);
+                }
+            }
+        }
+
+        // ----- 绘图 (全部适配) -----
+        function draw() {
+            ctx.clearRect(0, 0, W, H);
+
+            // 背景 (渐变)
+            const grad = ctx.createLinearGradient(0, 0, 0, H);
+            grad.addColorStop(0, '#0f3460');
+            grad.addColorStop(0.7, '#16213e');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, H);
+
+            // 绘制主角 (缩放)
+            if (playerImg.complete && playerImg.naturalWidth > 0) {
+                ctx.drawImage(playerImg, player.x, player.y, player.width, player.height);
+            } else {
+                // fallback 占位
+                ctx.fillStyle = '#f5b7b1';
+                ctx.shadowColor = '#f1948a';
+                ctx.shadowBlur = 16;
+                ctx.beginPath();
+                ctx.arc(player.x + player.width/2, player.y + player.height/2, player.width/2, 0, Math.PI*2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+
+            // 绘制掉落物
+            for (let item of items) {
+                if (item.img && item.img.complete && item.img.naturalWidth > 0) {
+                    ctx.drawImage(item.img, item.x, item.y, item.width, item.height);
+                } else {
+                    // 占位 (以防图片未加载)
+                    ctx.fillStyle = '#aaa';
+                    ctx.fillRect(item.x, item.y, item.width, item.height);
+                }
+            }
+        }
+
+        // ----- 游戏循环 -----
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // ----- 生成 & 计时器 -----
+        // 每0.7秒生成一个 (稍微调整适配手机节奏)
+        setInterval(spawnItem, 700);
+
+        // 倒计时
+        let timer = setInterval(() => {
+            timeLeft--;
+            timeSpan.innerText = timeLeft;
+            if (timeLeft <= 0) {
+                clearInterval(timer);
+                // 弹窗 + 重置
+                setTimeout(() => {
+                    alert('🎉 直播结束！\n最终得分：' + score);
+                    location.reload();
+                }, 80);
+            }
+        }, 1000);
+
+        // 启动循环
+        gameLoop();
+
+        // ----- 窗口resize重新适配 (保持比例) -----
+        function handleResize() {
+            // 简单处理: 刷新页面 (因为canvas尺寸改变)
+            // 但为了体验更好, 仅重置画布尺寸 (但需要重设所有尺寸)
+            // 此处为了稳定, 刷新页面 (因为游戏较短)
+            // 但这会导致游戏重置, 所以建议不自动resize, 保持固定
+            // 或者我们可以用更复杂的方法, 但为简洁, 忽略resize
+            // 但最好提示用户不要缩放
+        }
+        window.addEventListener('resize', () => {
+            // 防止页面变形, 但游戏内保持原样
+            // 如果尺寸变化较大, 可以刷新 (但影响体验)
+            // 这里我们不做处理, 保持canvas显示比例
+        });
+
+        console.log('✅ 手机版启动 | 素材使用原有图片 | 手指跟随移动');
+    })();
+</script>
 </body>
-
 </html>
